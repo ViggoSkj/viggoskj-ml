@@ -1,10 +1,8 @@
-use std::io::ErrorKind::NetworkDown;
-
-use mnist::*;
-use ndarray::{OwnedRepr, ViewRepr, prelude::*};
-use ndarray_rand::rand::random_range;
 mod nn;
 use crate::nn::*;
+use mnist::*;
+use ndarray::{ViewRepr, prelude::*};
+use ndarray_conv::{ConvExt, ConvFFTExt};
 
 fn main() {
     // Deconstruct the returned Mnist struct.
@@ -22,11 +20,14 @@ fn main() {
         .finalize();
 
     let mut image_num = 0;
+
     // Can use an Array2 or Array3 here (Array3 for visualization)
     let train_data = Array3::from_shape_vec((50_000, 28, 28), trn_img)
         .expect("Error converting images to Array3 struct")
         .map(|x| *x as f32 / 256.0);
-    let t = train_data.slice(s![image_num..2, .., ..]);
+
+    let t: ArrayBase<ViewRepr<&f32>, Dim<[usize; 3]>, f32> =
+        train_data.slice(s![image_num..2, .., ..]);
 
     // Convert the returned Mnist struct to Array2 format
     let train_labels: Array2<f32> = Array2::from_shape_vec((50_000, 1), trn_lbl)
@@ -43,15 +44,15 @@ fn main() {
         .expect("Error converting testing labels to Array2 struct")
         .map(|x| *x as f32);
 
-    let test_size = 50;
-    let mut factor = -0.1;
+    let test_size = 200;
+    let mut factor = -0.01;
 
-    let mut network = NeuralNetwork::new(vec![28 * 28, 300, 200, 100, 50, 10]);
+    let mut network = NeuralNetwork::new(vec![625, 200, 100, 10]);
 
     //test(&mut network, _test_data.view(), _test_labels.view());
 
     let mut err = 1.;
-    for i in 0..1000 {
+    for i in 0..30000 {
         err = backwards(
             &mut network,
             train_data.slice(s![image_num..(image_num + test_size), .., ..]),
@@ -62,6 +63,7 @@ fn main() {
 
         factor = -0.5 * err;
         image_num += test_size;
+        image_num = image_num%9000;
     }
     test(&mut network, _test_data.view(), _test_labels.view());
 
@@ -105,8 +107,7 @@ fn main() {
         );
         println!("err: {}", err);
     }
-
-     */
+    */
 }
 
 fn backwards(
@@ -191,7 +192,7 @@ fn to_target(training_label: f32) -> ndarray::Array1<f32> {
 }
 
 fn to_input(data: ArrayBase<ViewRepr<&f32>, Dim<[usize; 2]>, f32>) -> ndarray::Array1<f32> {
-    data.to_owned().into_shape_with_order(data.len()).unwrap()
+    convolute(data)
 }
 
 fn chosen(out: &ndarray::Array1<f32>) -> i32 {
@@ -207,4 +208,20 @@ fn chosen(out: &ndarray::Array1<f32>) -> i32 {
     }
 
     max_i
+}
+
+fn convolute(img: ndarray::ArrayView2<f32>) -> ndarray::Array1<f32> {
+    let kernel = array![[1., 1., 1., 1.], [0., 0., 0.,0.], [0., 0., 0.,0.], [-1., -1., -1.,-1.]];
+
+    let conv = img.conv_fft(
+        &kernel,
+        ndarray_conv::ConvMode::Valid,
+        ndarray_conv::PaddingMode::Zeros,
+    )
+    .unwrap()
+    .view()
+    .to_owned();
+    let len = conv.len();
+    conv.into_shape_with_order(len)
+    .unwrap()
 }
